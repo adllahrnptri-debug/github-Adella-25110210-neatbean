@@ -2,6 +2,7 @@ package tampilan;
 
 import akun.AkunDAO;
 import akun.Sesi;
+import controller.BarangController;
 import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.Font;
@@ -27,7 +28,8 @@ import javax.swing.SwingWorker;
 import javax.swing.Timer;
 
 /**
- * Jendela login aplikasi Inventori Laboratorium (Praktikum 9).
+ * Jendela login aplikasi Inventori Laboratorium.
+ * Praktikum 11: setelah login berhasil, form barang dibuka melalui BarangController.
  */
 public class FormLogin extends JFrame {
 
@@ -46,7 +48,7 @@ public class FormLogin extends JFrame {
     private Timer timerJeda;
 
     public FormLogin() {
-        super("Inventori Laboratorium | Login P09");
+        super("Inventori Laboratorium | Login");
         karakterSamaran = txtPassword.getEchoChar();
         setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
         susunTampilan();
@@ -151,7 +153,7 @@ public class FormLogin extends JFrame {
                 try {
                     Sesi sesi = get();
                     if (sesi != null) {
-                        new FormBarang(sesi).setVisible(true);
+                        BarangController.buka(sesi);
                         dispose();
                         return;
                     }

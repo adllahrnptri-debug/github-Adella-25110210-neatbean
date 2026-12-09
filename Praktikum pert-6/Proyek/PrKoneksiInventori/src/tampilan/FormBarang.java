@@ -1,8 +1,5 @@
 package tampilan;
 
-import akun.Sesi;
-import dao.BarangDAO;
-import dao.KategoriDAO;
 import model.Barang;
 import model.Kategori;
 import java.awt.BorderLayout;
@@ -18,17 +15,45 @@ import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
-import java.sql.SQLException;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.ExecutionException;
-import javax.swing.*;
+import javax.swing.AbstractAction;
+import javax.swing.BorderFactory;
+import javax.swing.JButton;
+import javax.swing.JComboBox;
+import javax.swing.JComponent;
+import javax.swing.JFrame;
+import javax.swing.JLabel;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.JRootPane;
+import javax.swing.JScrollPane;
+import javax.swing.JTable;
+import javax.swing.JTextField;
+import javax.swing.KeyStroke;
+import javax.swing.ListSelectionModel;
 import javax.swing.border.EmptyBorder;
 import javax.swing.table.DefaultTableModel;
 
+/**
+ * VIEW: jendela data barang (Praktikum 11).
+ *
+ * Tugas View hanya tiga:
+ * 1. menyusun komponen,
+ * 2. memberikan isian pengguna kepada Controller (method get...),
+ * 3. menampilkan data dan pesan yang diminta Controller.
+ *
+ * View TIDAK berisi SQL, TIDAK memanggil DAO, dan TIDAK memutuskan hak akses.
+ * Ketika tombol diklik, View hanya menjalankan aksi yang dipasang Controller (method on...).
+ */
 public class FormBarang extends JFrame {
+
     private static final long serialVersionUID = 1L;
+    private static final Runnable TANPA_AKSI = () -> { };
+
+    // ---------- Komponen identitas pengguna ----------
+    private final JLabel lblPengguna = new JLabel(" ");
+    private final JLabel lblHak = new JLabel(" ");
 
     // ---------- Komponen pencarian ----------
     private final JTextField txtCari = new JTextField(22);
@@ -36,12 +61,13 @@ public class FormBarang extends JFrame {
     private final JButton btnSemua = new JButton("Tampilkan Semua");
 
     // ---------- Komponen form ----------
+    private final JPanel pnlForm = new JPanel(new GridBagLayout());
     private final JTextField txtKode = new JTextField(20);
     private final JTextField txtNama = new JTextField(20);
     private final JComboBox<Kategori> cmbKategori = new JComboBox<Kategori>();
     private final JTextField txtJumlah = new JTextField("0", 20);
     private final JTextField txtKeterangan = new JTextField(20);
-    private final JLabel lblMode = new JLabel();
+    private final JLabel lblMode = new JLabel(" ");
     private final JButton btnTambah = new JButton("Tambah");
     private final JButton btnUbah = new JButton("Ubah");
     private final JButton btnHapus = new JButton("Hapus");
@@ -51,7 +77,7 @@ public class FormBarang extends JFrame {
     private final JLabel lblStatus = new JLabel("Menyiapkan aplikasi...");
 
     // ---------- Tabel ----------
-    private final DefaultTableModel model = new DefaultTableModel(
+    private final DefaultTableModel modelTabel = new DefaultTableModel(
             new Object[]{"Kode", "Nama Barang", "Kategori", "Jumlah", "Keterangan"}, 0) {
         private static final long serialVersionUID = 1L;
 
@@ -65,52 +91,39 @@ public class FormBarang extends JFrame {
             return column == 3 ? Integer.class : String.class;
         }
     };
-    private final JTable tabel = new JTable(model);
+    private final JTable tabel = new JTable(modelTabel);
 
-    // ---------- Keadaan form ----------
-    private final ArrayList<Barang> daftarBarang = new ArrayList<Barang>();
-    private final Sesi sesi;
-    private boolean sibuk = false;
-    /** null = mode data baru; berisi kode = mode mengubah barang tersebut. */
-    private String kodeTerpilih = null;
-    private String kataKunci = "";
+    // ---------- Aksi yang dipasang oleh Controller ----------
+    // (transient: aksi tidak ikut disimpan jika objek jendela diserialisasi)
+    private transient Runnable aksiTambah = TANPA_AKSI;
+    private transient Runnable aksiUbah = TANPA_AKSI;
+    private transient Runnable aksiHapus = TANPA_AKSI;
+    private transient Runnable aksiBersihkan = TANPA_AKSI;
+    private transient Runnable aksiMuatUlang = TANPA_AKSI;
+    private transient Runnable aksiKeluar = TANPA_AKSI;
+    private transient Runnable aksiCari = TANPA_AKSI;
+    private transient Runnable aksiTampilkanSemua = TANPA_AKSI;
+    private transient Runnable aksiPilihBaris = TANPA_AKSI;
+    private transient Runnable aksiTutup = TANPA_AKSI;
 
-    /** Pekerjaan database yang mengubah data dan mengembalikan jumlah baris. */
-    private interface Perubahan {
-        int jalankan() throws SQLException;
-    }
-
-    /** Hasil pembacaan kategori dan barang dari database. */
-    private static class DataTampilan {
-        private List<Kategori> kategori;
-        private List<Barang> barang;
-    }
-
-    public FormBarang(Sesi sesi) {
-        super("Inventori Laboratorium | P10 - Ubah, Hapus, dan Cari");
-        this.sesi = Objects.requireNonNull(sesi, "FormBarang hanya dapat dibuka setelah login.");
+    public FormBarang() {
+        super("Inventori Laboratorium | P11 - MVC");
         setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
         addWindowListener(new WindowAdapter() {
             @Override
             public void windowClosing(WindowEvent e) {
-                if (sibuk) {
-                    JOptionPane.showMessageDialog(FormBarang.this,
-                            "Tunggu sampai proses database selesai.");
-                } else {
-                    dispose();
-                }
+                aksiTutup.run();
             }
         });
         susunTampilan();
-        pasangAksi();
+        hubungkanKomponen();
         pack();
         setMinimumSize(new Dimension(900, 700));
         setLocationRelativeTo(null);
-        muatData("");
     }
 
     // =====================================================================
-    // TAMPILAN
+    // 1. MENYUSUN KOMPONEN
     // =====================================================================
 
     private void susunTampilan() {
@@ -122,31 +135,23 @@ public class FormBarang extends JFrame {
         JLabel judul = new JLabel("INVENTORI LABORATORIUM");
         judul.setFont(new Font("SansSerif", Font.BOLD, 24));
         judul.setForeground(new Color(24, 49, 83));
-        JLabel lblPengguna = new JLabel("Masuk sebagai: " + sesi.getNama()
-                + " (" + sesi.getUsername() + ") | Peran: " + sesi.getPeran().toUpperCase());
         lblPengguna.setFont(new Font("SansSerif", Font.BOLD, 13));
-        JLabel lblHak = new JLabel(sesi.isAdmin()
-                ? "Hak akses: menambah, mengubah, menghapus, mencari, dan melihat data."
-                : "Hak akses: mencari dan melihat data (mode baca).");
-        lblHak.setForeground(sesi.isAdmin() ? new Color(20, 110, 50) : new Color(170, 80, 0));
-        JPanel infoSesi = new JPanel(new BorderLayout(0, 2));
-        infoSesi.setOpaque(false);
-        infoSesi.add(lblPengguna, BorderLayout.NORTH);
-        infoSesi.add(lblHak, BorderLayout.SOUTH);
+        JPanel infoPengguna = new JPanel(new BorderLayout(0, 2));
+        infoPengguna.setOpaque(false);
+        infoPengguna.add(lblPengguna, BorderLayout.NORTH);
+        infoPengguna.add(lblHak, BorderLayout.SOUTH);
         JPanel header = new JPanel(new BorderLayout(0, 6));
         header.setOpaque(false);
         header.add(judul, BorderLayout.NORTH);
-        header.add(infoSesi, BorderLayout.SOUTH);
+        header.add(infoPengguna, BorderLayout.SOUTH);
         utama.add(header, BorderLayout.NORTH);
 
-        JPanel form = new JPanel(new GridBagLayout());
-        form.setBorder(BorderFactory.createTitledBorder(sesi.isAdmin()
-                ? "Data Barang" : "Data Barang (hanya dapat dilihat)"));
-        tambahBaris(form, 0, "Kode barang", txtKode);
-        tambahBaris(form, 1, "Nama barang", txtNama);
-        tambahBaris(form, 2, "Kategori", cmbKategori);
-        tambahBaris(form, 3, "Jumlah tersedia", txtJumlah);
-        tambahBaris(form, 4, "Keterangan (boleh kosong)", txtKeterangan);
+        pnlForm.setBorder(BorderFactory.createTitledBorder("Data Barang"));
+        tambahBaris(pnlForm, 0, "Kode barang", txtKode);
+        tambahBaris(pnlForm, 1, "Nama barang", txtNama);
+        tambahBaris(pnlForm, 2, "Kategori", cmbKategori);
+        tambahBaris(pnlForm, 3, "Jumlah tersedia", txtJumlah);
+        tambahBaris(pnlForm, 4, "Keterangan (boleh kosong)", txtKeterangan);
         lblMode.setFont(new Font("SansSerif", Font.BOLD, 12));
         GridBagConstraints gm = new GridBagConstraints();
         gm.gridx = 0;
@@ -154,7 +159,7 @@ public class FormBarang extends JFrame {
         gm.gridwidth = 2;
         gm.anchor = GridBagConstraints.WEST;
         gm.insets = new Insets(4, 8, 0, 8);
-        form.add(lblMode, gm);
+        pnlForm.add(lblMode, gm);
 
         btnTambah.setToolTipText("Simpan barang baru (Ctrl+S). Khusus admin.");
         btnUbah.setToolTipText("Simpan perubahan barang yang dipilih. Khusus admin.");
@@ -174,7 +179,7 @@ public class FormBarang extends JFrame {
         g.gridwidth = 2;
         g.fill = GridBagConstraints.HORIZONTAL;
         g.insets = new Insets(8, 6, 8, 6);
-        form.add(tombol, g);
+        pnlForm.add(tombol, g);
 
         JPanel pnlCari = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         pnlCari.setOpaque(false);
@@ -195,7 +200,7 @@ public class FormBarang extends JFrame {
 
         JPanel atas = new JPanel(new BorderLayout(0, 8));
         atas.setOpaque(false);
-        atas.add(form, BorderLayout.NORTH);
+        atas.add(pnlForm, BorderLayout.NORTH);
         atas.add(pnlCari, BorderLayout.SOUTH);
         JPanel tengah = new JPanel(new BorderLayout(10, 10));
         tengah.setOpaque(false);
@@ -218,34 +223,29 @@ public class FormBarang extends JFrame {
         panel.add(isi, g);
     }
 
-    // =====================================================================
-    // AKSI TOMBOL DAN KEYBOARD
-    // =====================================================================
-
-    private void pasangAksi() {
-        btnTambah.addActionListener(e -> tambahBarang());
-        btnUbah.addActionListener(e -> ubahBarang());
-        btnHapus.addActionListener(e -> hapusBarang());
-        btnBersihkan.addActionListener(e -> bersihkanForm());
-        btnMuat.addActionListener(e -> muatData(""));
-        btnKeluar.addActionListener(e -> keluarAkun());
-        btnCari.addActionListener(e -> cari());
-        txtCari.addActionListener(e -> cari());
-        btnSemua.addActionListener(e -> {
-            txtCari.setText("");
-            cari();
-        });
-
-        // Klik satu baris tabel -> isi form dengan data baris tersebut.
+    /**
+     * Setiap tombol hanya menjalankan aksi yang dipasang Controller.
+     * View tidak tahu apa yang terjadi setelah tombol diklik.
+     */
+    private void hubungkanKomponen() {
+        btnTambah.addActionListener(e -> aksiTambah.run());
+        btnUbah.addActionListener(e -> aksiUbah.run());
+        btnHapus.addActionListener(e -> aksiHapus.run());
+        btnBersihkan.addActionListener(e -> aksiBersihkan.run());
+        btnMuat.addActionListener(e -> aksiMuatUlang.run());
+        btnKeluar.addActionListener(e -> aksiKeluar.run());
+        btnCari.addActionListener(e -> aksiCari.run());
+        txtCari.addActionListener(e -> aksiCari.run());
+        btnSemua.addActionListener(e -> aksiTampilkanSemua.run());
         tabel.getSelectionModel().addListSelectionListener(e -> {
             if (!e.getValueIsAdjusting()) {
-                pilihBaris();
+                aksiPilihBaris.run();
             }
         });
 
-        // Jalur lain menuju tindakan: Ctrl+S untuk Tambah, tombol Delete pada tabel untuk Hapus.
-        // Jalur ini tetap aktif walaupun tombolnya abu-abu, sehingga pemeriksaan
-        // hak akses di dalam tambahBarang() dan hapusBarang() benar-benar diuji.
+        // Jalur keyboard: Ctrl+S = Tambah, tombol Delete pada tabel = Hapus.
+        // Jalur ini tetap aktif walaupun tombolnya abu-abu, sehingga
+        // pemeriksaan hak akses di Controller benar-benar diuji.
         JRootPane root = getRootPane();
         root.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(
                 KeyStroke.getKeyStroke(KeyEvent.VK_S, InputEvent.CTRL_DOWN_MASK), "tambahBarang");
@@ -254,7 +254,7 @@ public class FormBarang extends JFrame {
 
             @Override
             public void actionPerformed(ActionEvent e) {
-                tambahBarang();
+                aksiTambah.run();
             }
         });
         tabel.getInputMap(JComponent.WHEN_FOCUSED).put(
@@ -264,33 +264,125 @@ public class FormBarang extends JFrame {
 
             @Override
             public void actionPerformed(ActionEvent e) {
-                hapusBarang();
+                aksiHapus.run();
             }
         });
-        aturSibuk(false);
     }
 
-    private void aturSibuk(boolean nilai) {
-        sibuk = nilai;
-        aturTombol();
+    // =====================================================================
+    // 2. MEMASANG AKSI (dipanggil oleh Controller)
+    // =====================================================================
+
+    public void onTambah(Runnable aksi) {
+        aksiTambah = Objects.requireNonNull(aksi);
     }
 
-    /** Mengatur komponen yang aktif berdasarkan: sedang sibuk, peran, dan mode form. */
-    private void aturTombol() {
-        boolean siap = !sibuk;
-        boolean admin = sesi.isAdmin();
+    public void onUbah(Runnable aksi) {
+        aksiUbah = Objects.requireNonNull(aksi);
+    }
+
+    public void onHapus(Runnable aksi) {
+        aksiHapus = Objects.requireNonNull(aksi);
+    }
+
+    public void onBersihkan(Runnable aksi) {
+        aksiBersihkan = Objects.requireNonNull(aksi);
+    }
+
+    public void onMuatUlang(Runnable aksi) {
+        aksiMuatUlang = Objects.requireNonNull(aksi);
+    }
+
+    public void onKeluar(Runnable aksi) {
+        aksiKeluar = Objects.requireNonNull(aksi);
+    }
+
+    public void onCari(Runnable aksi) {
+        aksiCari = Objects.requireNonNull(aksi);
+    }
+
+    public void onTampilkanSemua(Runnable aksi) {
+        aksiTampilkanSemua = Objects.requireNonNull(aksi);
+    }
+
+    public void onPilihBaris(Runnable aksi) {
+        aksiPilihBaris = Objects.requireNonNull(aksi);
+    }
+
+    public void onTutupJendela(Runnable aksi) {
+        aksiTutup = Objects.requireNonNull(aksi);
+    }
+
+    // =====================================================================
+    // 3. MEMBERIKAN ISIAN KEPADA CONTROLLER (teks apa adanya)
+    // =====================================================================
+
+    public String getKodeInput() {
+        return txtKode.getText();
+    }
+
+    public String getNamaInput() {
+        return txtNama.getText();
+    }
+
+    public Kategori getKategoriTerpilih() {
+        return (Kategori) cmbKategori.getSelectedItem();
+    }
+
+    public String getJumlahInput() {
+        return txtJumlah.getText();
+    }
+
+    public String getKeteranganInput() {
+        return txtKeterangan.getText();
+    }
+
+    public String getKataKunci() {
+        return txtCari.getText();
+    }
+
+    public void setKataKunci(String teks) {
+        txtCari.setText(teks);
+    }
+
+    /**
+     * Nomor baris DATA yang dipilih, atau -1 jika tidak ada.
+     * Tabel dapat diurutkan, jadi nomor baris layar diubah dulu ke nomor baris data.
+     */
+    public int getBarisTerpilih() {
+        int barisTampil = tabel.getSelectedRow();
+        if (barisTampil < 0) {
+            return -1;
+        }
+        return tabel.convertRowIndexToModel(barisTampil);
+    }
+
+    // =====================================================================
+    // 4. MENAMPILKAN DATA DAN PESAN (dipanggil oleh Controller)
+    // =====================================================================
+
+    public void tampilkanPengguna(String teksPengguna, String teksHak, boolean bolehMengubah) {
+        lblPengguna.setText(teksPengguna);
+        lblHak.setText(teksHak);
+        lblHak.setForeground(bolehMengubah ? new Color(20, 110, 50) : new Color(170, 80, 0));
+        pnlForm.setBorder(BorderFactory.createTitledBorder(bolehMengubah
+                ? "Data Barang" : "Data Barang (hanya dapat dilihat)"));
+    }
+
+    /** Mengaktifkan atau menonaktifkan komponen sesuai keputusan Controller. */
+    public void aturKomponen(boolean siap, boolean bolehMengubah, boolean adaKategori,
+            String kodeTerpilih) {
         boolean modeBaru = kodeTerpilih == null;
-        boolean adaKategori = cmbKategori.getItemCount() > 0;
 
-        txtKode.setEnabled(siap && admin && modeBaru);
-        txtNama.setEnabled(siap && admin);
-        cmbKategori.setEnabled(siap && admin);
-        txtJumlah.setEnabled(siap && admin);
-        txtKeterangan.setEnabled(siap && admin);
+        txtKode.setEnabled(siap && bolehMengubah && modeBaru);
+        txtNama.setEnabled(siap && bolehMengubah);
+        cmbKategori.setEnabled(siap && bolehMengubah);
+        txtJumlah.setEnabled(siap && bolehMengubah);
+        txtKeterangan.setEnabled(siap && bolehMengubah);
 
-        btnTambah.setEnabled(siap && admin && modeBaru && adaKategori);
-        btnUbah.setEnabled(siap && admin && !modeBaru && adaKategori);
-        btnHapus.setEnabled(siap && admin && !modeBaru);
+        btnTambah.setEnabled(siap && bolehMengubah && modeBaru && adaKategori);
+        btnUbah.setEnabled(siap && bolehMengubah && !modeBaru && adaKategori);
+        btnHapus.setEnabled(siap && bolehMengubah && !modeBaru);
         btnBersihkan.setEnabled(siap);
         btnMuat.setEnabled(siap);
         btnKeluar.setEnabled(siap);
@@ -305,30 +397,41 @@ public class FormBarang extends JFrame {
         lblMode.setForeground(modeBaru ? new Color(60, 60, 60) : new Color(20, 70, 160));
     }
 
-    // =====================================================================
-    // FORM
-    // =====================================================================
-
-    private void pilihBaris() {
-        int barisTampil = tabel.getSelectedRow();
-        if (barisTampil < 0) {
-            return;
-        }
-        // Tabel dapat diurutkan dengan klik judul kolom. Nomor baris tampilan
-        // harus diubah ke nomor baris model sebelum mengambil data.
-        int barisModel = tabel.convertRowIndexToModel(barisTampil);
-        if (barisModel < 0 || barisModel >= daftarBarang.size()) {
-            return;
-        }
-        Barang b = daftarBarang.get(barisModel);
-        kodeTerpilih = b.getKode();
+    public void isiForm(Barang b) {
         txtKode.setText(b.getKode());
         txtNama.setText(b.getNama());
         pilihKategori(b.getIdKategori());
         txtJumlah.setText(String.valueOf(b.getJumlahTersedia()));
         txtKeterangan.setText(b.getKeterangan());
-        lblStatus.setText("Barang " + b.getKode() + " dipilih.");
-        aturTombol();
+    }
+
+    public void kosongkanForm() {
+        tabel.clearSelection();
+        txtKode.setText("");
+        txtNama.setText("");
+        txtJumlah.setText("0");
+        txtKeterangan.setText("");
+        if (cmbKategori.getItemCount() > 0) {
+            cmbKategori.setSelectedIndex(0);
+        }
+    }
+
+    public void fokusKeKode() {
+        txtKode.requestFocusInWindow();
+    }
+
+    /** Mengisi combo kategori; pilihan lama dipertahankan jika ID-nya masih ada. */
+    public void isiKategori(List<Kategori> daftar, Integer idDipertahankan) {
+        cmbKategori.removeAllItems();
+        for (Kategori k : daftar) {
+            cmbKategori.addItem(k);
+        }
+        if (idDipertahankan != null) {
+            pilihKategori(idDipertahankan);
+        }
+        if (cmbKategori.getSelectedIndex() < 0 && cmbKategori.getItemCount() > 0) {
+            cmbKategori.setSelectedIndex(0);
+        }
     }
 
     private void pilihKategori(int idKategori) {
@@ -341,310 +444,41 @@ public class FormBarang extends JFrame {
         }
     }
 
-    private void bersihkanForm() {
-        kodeTerpilih = null;
-        tabel.clearSelection();
-        txtKode.setText("");
-        txtNama.setText("");
-        txtJumlah.setText("0");
-        txtKeterangan.setText("");
-        if (cmbKategori.getItemCount() > 0) {
-            cmbKategori.setSelectedIndex(0);
+    public void isiTabel(List<Barang> daftar) {
+        modelTabel.setRowCount(0);
+        for (Barang b : daftar) {
+            modelTabel.addRow(new Object[]{
+                b.getKode(), b.getNama(), b.getNamaKategori(),
+                b.getJumlahTersedia(), b.getKeterangan()
+            });
         }
-        aturTombol();
-        txtKode.requestFocusInWindow();
     }
 
-    /**
-     * Membaca dan memeriksa isian form.
-     * Mengembalikan objek Barang jika benar, atau null jika ada isian yang salah.
-     */
-    private Barang bacaForm(String kode) {
-        String nama = txtNama.getText().trim();
-        String ket = txtKeterangan.getText().trim();
-        Kategori kategori = (Kategori) cmbKategori.getSelectedItem();
-        if (kode.isEmpty() || nama.isEmpty()) {
-            JOptionPane.showMessageDialog(this, "Kode dan nama barang wajib diisi.");
-            return null;
-        }
-        if (kode.length() > 20 || nama.length() > 100 || ket.length() > 255) {
-            JOptionPane.showMessageDialog(this,
-                    "Batas karakter: kode 20, nama 100, keterangan 255.");
-            return null;
-        }
-        if (kategori == null) {
-            JOptionPane.showMessageDialog(this, "Pilih kategori. Jika kosong, klik Muat Ulang Data.");
-            return null;
-        }
-        int jumlah;
-        try {
-            jumlah = Integer.parseInt(txtJumlah.getText().trim());
-            if (jumlah < 0) {
-                throw new NumberFormatException();
-            }
-        } catch (NumberFormatException e) {
-            JOptionPane.showMessageDialog(this,
-                    "Jumlah harus bilangan bulat 0 sampai 2147483647, tanpa titik atau koma.");
-            return null;
-        }
-        return new Barang(kode, nama, kategori.getId(), kategori.getNama(), jumlah, ket);
+    public void setStatus(String teks) {
+        lblStatus.setText(teks);
     }
 
-    // =====================================================================
-    // CREATE, UPDATE, DELETE (dengan pemeriksaan hak akses)
-    // =====================================================================
-
-    private void tambahBarang() {
-        if (!sesi.isAdmin()) {
-            tolakAkses("menambah");
-            return;
-        }
-        if (sibuk) {
-            return;
-        }
-        if (kodeTerpilih != null) {
-            JOptionPane.showMessageDialog(this, "Anda sedang memilih barang " + kodeTerpilih
-                    + ".\nKlik Bersihkan Form terlebih dahulu untuk menambah barang baru.");
-            return;
-        }
-        final Barang b = bacaForm(txtKode.getText().trim());
-        if (b == null) {
-            return;
-        }
-        jalankanPerubahan("Menyimpan barang baru...",
-                "Barang " + b.getKode() + " berhasil ditambahkan.",
-                () -> new BarangDAO().tambah(b));
+    public void tampilkanInfo(String pesan) {
+        JOptionPane.showMessageDialog(this, pesan);
     }
 
-    private void ubahBarang() {
-        if (!sesi.isAdmin()) {
-            tolakAkses("mengubah");
-            return;
-        }
-        if (sibuk) {
-            return;
-        }
-        if (kodeTerpilih == null) {
-            JOptionPane.showMessageDialog(this, "Klik dahulu barang yang akan diubah pada tabel.");
-            return;
-        }
-        final Barang b = bacaForm(kodeTerpilih);
-        if (b == null) {
-            return;
-        }
-        jalankanPerubahan("Menyimpan perubahan...",
-                "Perubahan barang " + b.getKode() + " berhasil disimpan.",
-                () -> new BarangDAO().ubah(b));
+    public void tampilkanPeringatan(String judul, String pesan) {
+        JOptionPane.showMessageDialog(this, pesan, judul, JOptionPane.WARNING_MESSAGE);
     }
 
-    private void hapusBarang() {
-        if (!sesi.isAdmin()) {
-            tolakAkses("menghapus");
-            return;
-        }
-        if (sibuk) {
-            return;
-        }
-        if (kodeTerpilih == null) {
-            JOptionPane.showMessageDialog(this, "Klik dahulu barang yang akan dihapus pada tabel.");
-            return;
-        }
-        final String kode = kodeTerpilih;
-        int jawab = JOptionPane.showConfirmDialog(this,
-                "Hapus barang " + kode + " - " + txtNama.getText().trim() + "?\n"
-                + "Data yang sudah dihapus tidak dapat dikembalikan.",
-                "Konfirmasi Hapus", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
-        if (jawab != JOptionPane.YES_OPTION) {
-            lblStatus.setText("Penghapusan dibatalkan.");
-            return;
-        }
-        jalankanPerubahan("Menghapus barang...",
-                "Barang " + kode + " berhasil dihapus.",
-                () -> new BarangDAO().hapus(kode));
+    public void tampilkanError(String judul, String pesan) {
+        JOptionPane.showMessageDialog(this, pesan, judul, JOptionPane.ERROR_MESSAGE);
     }
 
-    private void tolakAkses(String tindakan) {
-        lblStatus.setText("Ditolak: peran " + sesi.getPeran() + " tidak boleh "
-                + tindakan + " barang.");
-        JOptionPane.showMessageDialog(this,
-                "Akses ditolak. Hanya admin yang boleh " + tindakan + " barang.",
-                "Hak Akses", JOptionPane.WARNING_MESSAGE);
+    /** Mengembalikan true hanya jika pengguna memilih Yes. */
+    public boolean konfirmasi(String judul, String pesan) {
+        int jawab = JOptionPane.showConfirmDialog(this, pesan, judul,
+                JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+        return jawab == JOptionPane.YES_OPTION;
     }
 
-    /**
-     * Menjalankan tambah/ubah/hapus di latar belakang, lalu memuat ulang daftar.
-     */
-    private void jalankanPerubahan(final String pesanProses, final String pesanBerhasil,
-            final Perubahan perubahan) {
-        aturSibuk(true);
-        lblStatus.setText(pesanProses);
-        new SwingWorker<Integer, Void>() {
-            @Override
-            protected Integer doInBackground() throws SQLException {
-                return perubahan.jalankan();
-            }
-
-            @Override
-            protected void done() {
-                boolean muatUlang = false;
-                String pesanMuat = "";
-                try {
-                    int baris = get();
-                    if (baris == 1) {
-                        muatUlang = true;
-                        pesanMuat = pesanBerhasil + " ";
-                        JOptionPane.showMessageDialog(FormBarang.this, pesanBerhasil);
-                    } else if (baris == 0) {
-                        muatUlang = true;
-                        pesanMuat = "Data tidak ditemukan. ";
-                        JOptionPane.showMessageDialog(FormBarang.this,
-                                "Barang tidak ditemukan di database.\n"
-                                + "Kemungkinan sudah dihapus oleh pengguna lain.\n"
-                                + "Daftar akan dimuat ulang.",
-                                "Data Berubah", JOptionPane.WARNING_MESSAGE);
-                    } else {
-                        lblStatus.setText("Jumlah baris terdampak tidak wajar: " + baris);
-                    }
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    lblStatus.setText("Proses terhenti. Periksa data sebelum mengulang.");
-                } catch (ExecutionException e) {
-                    lblStatus.setText("Proses gagal. Data tidak berubah.");
-                    tampilkanError("Perubahan data tidak berhasil.", e.getCause());
-                } finally {
-                    aturSibuk(false);
-                }
-                if (muatUlang) {
-                    bersihkanForm();
-                    muatData(pesanMuat);
-                }
-            }
-        }.execute();
-    }
-
-    private void keluarAkun() {
-        if (sibuk) {
-            JOptionPane.showMessageDialog(this, "Tunggu sampai proses database selesai.");
-            return;
-        }
+    public void tutup() {
         dispose();
-        new FormLogin().setVisible(true);
-    }
-
-    // =====================================================================
-    // READ: memuat dan mencari data
-    // =====================================================================
-
-    private void cari() {
-        if (sibuk) {
-            return;
-        }
-        String teks = txtCari.getText().trim();
-        if (teks.length() > 50) {
-            JOptionPane.showMessageDialog(this, "Kata kunci maksimal 50 karakter.");
-            return;
-        }
-        kataKunci = teks;
-        bersihkanForm();
-        muatData("");
-    }
-
-    private void muatData(final String pesanAwal) {
-        if (sibuk) {
-            return;
-        }
-        final String kunci = kataKunci;
-        Kategori pilihanLama = (Kategori) cmbKategori.getSelectedItem();
-        final Integer idTerpilih = pilihanLama == null ? null : pilihanLama.getId();
-        aturSibuk(true);
-        lblStatus.setText(pesanAwal + "Memuat data dari database...");
-        new SwingWorker<DataTampilan, Void>() {
-            @Override
-            protected DataTampilan doInBackground() throws SQLException {
-                DataTampilan data = new DataTampilan();
-                data.kategori = new KategoriDAO().semua();
-                data.barang = new BarangDAO().cari(kunci);
-                return data;
-            }
-
-            @Override
-            protected void done() {
-                try {
-                    DataTampilan data = get();
-                    cmbKategori.removeAllItems();
-                    for (Kategori k : data.kategori) {
-                        cmbKategori.addItem(k);
-                    }
-                    if (idTerpilih != null) {
-                        pilihKategori(idTerpilih);
-                    }
-                    if (cmbKategori.getSelectedIndex() < 0 && cmbKategori.getItemCount() > 0) {
-                        cmbKategori.setSelectedIndex(0);
-                    }
-                    daftarBarang.clear();
-                    daftarBarang.addAll(data.barang);
-                    model.setRowCount(0);
-                    for (Barang b : daftarBarang) {
-                        model.addRow(new Object[]{
-                            b.getKode(), b.getNama(), b.getNamaKategori(),
-                            b.getJumlahTersedia(), b.getKeterangan()
-                        });
-                    }
-                    String status;
-                    if (kunci.isEmpty()) {
-                        status = pesanAwal + "Data terbaru: " + model.getRowCount() + " barang.";
-                    } else {
-                        status = pesanAwal + "Hasil pencarian \"" + kunci + "\": "
-                                + model.getRowCount() + " barang.";
-                    }
-                    if (data.kategori.isEmpty()) {
-                        status += " Kategori kosong: laporkan kepada dosen.";
-                    }
-                    lblStatus.setText(status);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    lblStatus.setText("Pemuatan terhenti. Klik Muat Ulang Data.");
-                } catch (ExecutionException e) {
-                    lblStatus.setText(pesanAwal + "Gagal memuat. Tabel belum diperbarui; klik Muat Ulang Data.");
-                    tampilkanError(pesanAwal + "Pembacaan data gagal.", e.getCause());
-                } finally {
-                    aturSibuk(false);
-                }
-            }
-        }.execute();
-    }
-
-    // =====================================================================
-    // PESAN KESALAHAN DATABASE
-    // =====================================================================
-
-    private void tampilkanError(String konteks, Throwable sebab) {
-        String pesan = konteks;
-        if (sebab instanceof SQLException) {
-            SQLException e = (SQLException) sebab;
-            int kode = e.getErrorCode();
-            if (kode == 1062) {
-                pesan += "\nKode barang sudah digunakan. Gunakan kode lain.";
-            } else if (kode == 1451) {
-                pesan += "\nBarang ini sudah tercatat pada data peminjaman,"
-                        + "\nsehingga tidak boleh dihapus agar riwayat tetap utuh.";
-            } else if (kode == 1142) {
-                pesan += "\nAkun database belum memiliki hak yang diperlukan."
-                        + "\nJalankan GRANT UPDATE, DELETE pada Langkah 4 modul.";
-            } else if (kode == 1452) {
-                pesan += "\nKategori tidak ditemukan. Klik Muat Ulang Data, lalu pilih kategori lagi.";
-            } else if (kode == 1406) {
-                pesan += "\nIsian terlalu panjang untuk kolom database.";
-            } else if (kode == 4025 || kode == 3819) {
-                pesan += "\nNilai melanggar aturan database (CHECK).";
-            } else {
-                pesan += "\nPeriksa MySQL, konfigurasi koneksi, driver, dan struktur tabel.";
-            }
-            pesan += "\nSQLState: " + e.getSQLState() + "; kode: " + kode;
-        } else if (sebab != null) {
-            pesan += "\nJenis gangguan: " + sebab.getClass().getSimpleName();
-        }
-        JOptionPane.showMessageDialog(this, pesan, "Informasi Database", JOptionPane.ERROR_MESSAGE);
     }
 
     /** Menjalankan FormBarang langsung akan membuka login terlebih dahulu. */
